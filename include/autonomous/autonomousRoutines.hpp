@@ -6,6 +6,7 @@
 #include "subsystems/claw.hpp"
 #include "subsystems/cascade.hpp"
 #include "subsystems/distanceCorrection.hpp"
+#include "driveForward.hpp"
 
 // the distance sensor object, made in main.cpp
 extern distanceCorrection DistCorrection;
@@ -29,84 +30,42 @@ inline bool autonCascadeRising = false;
 // ---------------------------------------------------------------------
 inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *clawSub){
     float timer;
-    chassis.setPose(0,0,0);
+    //calibration
+    chassis.setPose(-62.912,0.166,90);
+    //remove rubber bands
     cascadeSub->raiseCascade(-100);
     pros::delay(200);
-        cascadeSub->raiseCascade(0);
-            cascadeSub->goToStage(1, autonCascadeRising);
-
-    chassis.moveToPoint(0,-6,900,{.forwards=false},false);
-    chassis.moveToPoint(0,8,900,{.minSpeed = 100},false);
-    pros::delay(200);
-    chassis.moveToPoint(0,-6,900,{.forwards=false},false);
-    chassis.moveToPoint(0,8,900,{.minSpeed = 100},false);
-    pros::delay(200);
-    chassis.setPose(0,0,0);//18 for right,-15.5 for left
-    chassis.moveToPoint(0,-15.35,2000,{.forwards=false,.maxSpeed=50},false);
-    chassis.turnToHeading(90, 700);
+    cascadeSub->raiseCascade(0);
+    //go to first stage in order to raise pin off ground
+    cascadeSub->goToStage(1, autonCascadeRising);
+    //toggling...
+    driveBackward(chassis, 6, 600);
+    driveForward(chassis, 3, 300);
+    driveBackward(chassis, 6, 300);
+    driveForward(chassis, 6, 300);
+    //reset odometry
+    chassis.turnToHeading(0, 700);
+    DistCorrection.resetToWall(SensorSide::Left, OdomAxis::X, -70.0);
 //   DistCorrection.reset(SensorSide::Left, OdomAxis::Y);
-
     //END TOGGLE
     // starts raising while the robot keeps driving (goToStage runs in its own task)
     if (cascadeSub) cascadeSub->goToStage(1, autonCascadeRising);
-    chassis.moveToPoint(-18,-18.2,1300,{.forwards=false,.maxSpeed=60},false);
-    chassis.turnToHeading(98, 700);
-        chassis.setPose(-17,-17.4,chassis.getPose().theta);
+    chassis.moveToPoint(-47.273,-13.774,1300,{.forwards=false,.maxSpeed=60},false);
+    
     cascadeSub->goToStage(3, autonCascadeRising,3000,75);
     pros::delay(500);
     clawSub->extend();//126
+    //end of first pin
     pros::delay(500);
-        chassis.moveToPoint(-5,-18.79,2000,{.forwards=true,.maxSpeed=40},false);
-    
-    
-    
+    //backwards and aiming with second pin
+        chassis.moveToPoint(-47.783,-4.594,2000,{.forwards=true,.maxSpeed=40},false);
+    DistCorrection.resetToWall(SensorSide::Left, OdomAxis::X, -70.0);
     cascadeSub->goToStage(0, autonCascadeRising,3000);
     pros::delay(100);
     clawSub->setAutoClose(true);
-      DistCorrection.reset(SensorSide::Left, OdomAxis::Y);
-pros::delay(1000);
-    // chassis.turnToHeading(47, 1000);
-    chassis.turnToPoint(-8, 21.38, 1300, {.forwards = false});
-    chassis.moveToPoint(-8,21.38,1300,{.forwards=false,.maxSpeed=60},false);
-    chassis.moveToPoint(-24,7.4 ,1700,{.forwards=false,.maxSpeed=50},true);//13.5 to 13
-        timer=0;
-    while(!(clawSub->getAutoClose())){
-        if(timer>10){
-            break;
-        }
-        pros::delay(100);
-        timer++;    }
-    cascadeSub->goToStage(2, autonCascadeRising,2000);
-
-    pros::delay(500);
-    cascadeSub->goToStage(2, autonCascadeRising,2000);
-
-pros::delay(500);
-chassis.turnToHeading(176,1000);
-    // chassis.turnToPoint(-21, 23.37,700,{.forwards=false,.maxSpeed=30},false);
-    pros::delay(1000);
-    cascadeSub->goToStage(2, autonCascadeRising,2000);
-   chassis.moveToPoint(-25, 23.37,2000,{.forwards=false,.maxSpeed=90},false);
-
-//    chassis.moveToPoint(-25, 23.37,2000,{.forwards=false,.maxSpeed=90},false);
-//    chassis.moveToPoint(-25, 27.37,1000,{.forwards=false,.minSpeed=10},true);
-      cascadeSub->goToStage(1, autonCascadeRising,2000,70);
-
-   pros::delay(500);
-
-   clawSub->extend();
-   pros::delay(500);
-   chassis.moveToPoint(-18.87, 4.95,2000,{.forwards=true,.maxSpeed=90},false);
-   chassis.turnToHeading(132, 1000);
-    cascadeSub->goToStage(7, autonCascadeRising,2000);
-            clawSub->setAutoClose(false);
-    clawSub->extend();
-
-    chassis.moveToPoint(-37.77, 18.45,2000,{.forwards=false,.maxSpeed=90},false);
-            clawSub->setAutoClose(true);
-
-    chassis.moveToPoint(-50, 26.05,3500,{.forwards=false,.maxSpeed=30},false);
-     timer = 0;
+    chassis.turnToPoint(-30.613, -17.853, 1300, {.forwards = false});
+    chassis.moveToPoint(-30.613, -17.853, 1300, {.forwards = false, .maxSpeed = 60}, false);
+    timer=0;
     while(!(clawSub->getAutoClose())){
         if(timer>10){
             break;
@@ -114,72 +73,138 @@ chassis.turnToHeading(176,1000);
         pros::delay(100);
         timer++;
     }
-       cascadeSub->goToStage(4, autonCascadeRising,3000);
+    cascadeSub->goToStage(2, autonCascadeRising,2000);
+    pros::delay(1000);
+    // chassis.turnToHeading(47, 1000);
 
+    chassis.turnToPoint(-36.697, -23.092, 1300, {.forwards = false});
 
-   pros::delay(500); //-24,-21
-   cascadeSub->goToStage(4, autonCascadeRising,3000);
+    chassis.moveToPoint(-36.697,-23.092,1300,{.forwards=false,.maxSpeed=60},false);
+    DistCorrection.resetToWall(SensorSide::Right, OdomAxis::Y, -70.0);
+    cascadeSub->goToStage(3, autonCascadeRising,3000);
+    clawSub->extend();
     pros::delay(500);
-                clawSub->setAutoClose(false);
 
-    chassis.turnToHeading(266, 1000);
-    chassis.moveToPoint(-27.5,32,2000,{.forwards=false,.maxSpeed=40},false);
-    
-    cascadeSub->goToStage(3, autonCascadeRising,3000,70);
-    
-    pros::delay(800);
+   chassis.moveToPoint(-24.767, -23.092,2000,{.forwards=true,.maxSpeed=90},false);
+    chassis.turnToHeading(220, 1000);
     clawSub->extend();
+    //drives for second pin and grabs it...
+   chassis.moveToPoint(-47.193, -46.562,2000,{.forwards=false,.maxSpeed=90},false);
+    timer=0;
+    while(!(clawSub->getAutoClose())){
+        if(timer>200){
+            break;
+        }
+        pros::delay(10);
+        timer++;
+    }
+    cascadeSub->goToStage(2, autonCascadeRising,2000);
 
-    chassis.moveToPoint(-66.6,30.3,2000,{.forwards=true,.maxSpeed=90},false);
-    chassis.setPose(-66.6,30.3,chassis.getPose().theta);
-    cascadeSub->goToStage(3, autonCascadeRising,3000,70);
-            clawSub->setAutoClose(false);
-
-    chassis.moveToPoint(-62.6,30.47,2000,{.forwards=true,.minSpeed=30},false);
-    chassis.turnToHeading(180.13, 1000);
-    chassis.moveToPoint(-62.6,40.6,2000,{.forwards=false,.minSpeed=30},false);
-    clawSub->retract();
-    pros::delay(700);
-    cascadeSub->goToStage(5, autonCascadeRising,3000,70);
-    chassis.moveToPoint(-64,34,2000,{.forwards=true,.minSpeed=30},false);
-    chassis.turnToHeading(267, 1000);
-        cascadeSub->goToStage(6, autonCascadeRising,3000,120);
-pros::delay(2000);
-    //end of 3 stack
-    chassis.moveToPoint(-35.01,chassis.getPose().y,2000,{.forwards=false,.maxSpeed=90},false);
-    cascadeSub->goToStage(4,autonCascadeRising);
-pros::delay(2000);
-    clawSub->extend();
-
-    cascadeSub->goToStage(1, autonCascadeRising);
-
-//5th pin:
-    chassis.moveToPoint(-66.6,30.3,2000,{.forwards=true,.maxSpeed=90},false);
-    chassis.setPose(-66.6,30.3,chassis.getPose().theta);
-    cascadeSub->goToStage(3, autonCascadeRising,3000,70);
-            clawSub->setAutoClose(false);
-
-    chassis.moveToPoint(-62.6,30.47,2000,{.forwards=true,.minSpeed=30},false);
-    chassis.turnToHeading(180.13, 1000);
-    chassis.moveToPoint(-62.6,40.6,2000,{.forwards=false,.minSpeed=30},false);
-    clawSub->retract();
-    pros::delay(700);
-    cascadeSub->goToStage(5, autonCascadeRising,3000,70);
-    chassis.moveToPoint(-66,34,2000,{.forwards=true,.minSpeed=30},false);
-    chassis.turnToHeading(267, 1000);
-        cascadeSub->goToStage(8, autonCascadeRising,4000,200);
-pros::delay(2000);
-    //end of 5stack
-    chassis.moveToPoint(-35.01,chassis.getPose().y-3,2000,{.forwards=false,.maxSpeed=90},false);
-    cascadeSub->goToStage(5,autonCascadeRising);
-pros::delay(2000);
-    clawSub->extend();
-
-    cascadeSub->goToStage(1, autonCascadeRising);
+   //grabs second pin
+    chassis.turnToHeading(0, 1000);
+    DistCorrection.resetToWall(SensorSide::Right, OdomAxis::X, -70.0);
+    chassis.moveToPoint(-45.193, -30.562,2000,{.forwards=false,.maxSpeed=90},false);
     pros::delay(500);
-    chassis.moveToPoint(-57.01,32,2000,{.forwards=true,.maxSpeed=90},false);
-    chassis.turnToHeading(320, 1000);
-chassis.moveToPoint(-24,-10.03,4000,{.forwards=false,.maxSpeed=90},false);
+    cascadeSub->goToStage(1, autonCascadeRising,3000);
+    pros::delay(500);
+    clawSub->extend();
+    //drives backwards
+    chassis.moveToPoint(-47.41, -62.336,2000,{.forwards=false,.maxSpeed=90},false);
+    driveBackward(chassis, 2, 20); //resets its position
+
+
+
+
+// cascadeSub->goToStage(1, autonCascadeRising,2000,70);
+
+//    pros::delay(500);
+
+//    clawSub->extend();
+//    pros::delay(500);
+//    chassis.moveToPoint(-18.87, 4.95,2000,{.forwards=true,.maxSpeed=90},false);
+//    chassis.turnToHeading(132, 1000);
+//     cascadeSub->goToStage(7, autonCascadeRising,2000);
+//             clawSub->setAutoClose(false);
+//     clawSub->extend();
+
+//     chassis.moveToPoint(-37.77, 18.45,2000,{.forwards=false,.maxSpeed=90},false);
+//             clawSub->setAutoClose(true);
+
+//     chassis.moveToPoint(-50, 26.05,3500,{.forwards=false,.maxSpeed=30},false);
+//      timer = 0;
+//     while(!(clawSub->getAutoClose())){
+//         if(timer>10){
+//             break;
+//         }
+//         pros::delay(100);
+//         timer++;
+//     }
+//        cascadeSub->goToStage(4, autonCascadeRising,3000);
+
+
+//    pros::delay(500); //-24,-21
+//    cascadeSub->goToStage(4, autonCascadeRising,3000);
+//     pros::delay(500);
+//                 clawSub->setAutoClose(false);
+
+//     chassis.turnToHeading(266, 1000);
+//     chassis.moveToPoint(-27.5,32,2000,{.forwards=false,.maxSpeed=40},false);
+    
+//     cascadeSub->goToStage(3, autonCascadeRising,3000,70);
+    
+//     pros::delay(800);
+//     clawSub->extend();
+
+//     chassis.moveToPoint(-66.6,30.3,2000,{.forwards=true,.maxSpeed=90},false);
+//     chassis.setPose(-66.6,30.3,chassis.getPose().theta);
+//     cascadeSub->goToStage(3, autonCascadeRising,3000,70);
+//             clawSub->setAutoClose(false);
+
+//     chassis.moveToPoint(-62.6,30.47,2000,{.forwards=true,.minSpeed=30},false);
+//     chassis.turnToHeading(180.13, 1000);
+//     chassis.moveToPoint(-62.6,40.6,2000,{.forwards=false,.minSpeed=30},false);
+//     clawSub->retract();
+//     pros::delay(700);
+//     cascadeSub->goToStage(5, autonCascadeRising,3000,70);
+//     chassis.moveToPoint(-64,34,2000,{.forwards=true,.minSpeed=30},false);
+//     chassis.turnToHeading(267, 1000);
+//         cascadeSub->goToStage(6, autonCascadeRising,3000,120);
+// pros::delay(2000);
+//     //end of 3 stack
+//     chassis.moveToPoint(-35.01,chassis.getPose().y,2000,{.forwards=false,.maxSpeed=90},false);
+//     cascadeSub->goToStage(4,autonCascadeRising);
+// pros::delay(2000);
+//     clawSub->extend();
+
+//     cascadeSub->goToStage(1, autonCascadeRising);
+
+// //5th pin:
+//     chassis.moveToPoint(-66.6,30.3,2000,{.forwards=true,.maxSpeed=90},false);
+//     chassis.setPose(-66.6,30.3,chassis.getPose().theta);
+//     cascadeSub->goToStage(3, autonCascadeRising,3000,70);
+//             clawSub->setAutoClose(false);
+
+//     chassis.moveToPoint(-62.6,30.47,2000,{.forwards=true,.minSpeed=30},false);
+//     chassis.turnToHeading(180.13, 1000);
+//     chassis.moveToPoint(-62.6,40.6,2000,{.forwards=false,.minSpeed=30},false);
+//     clawSub->retract();
+//     pros::delay(700);
+//     cascadeSub->goToStage(5, autonCascadeRising,3000,70);
+//     chassis.moveToPoint(-66,34,2000,{.forwards=true,.minSpeed=30},false);
+//     chassis.turnToHeading(267, 1000);
+//         cascadeSub->goToStage(8, autonCascadeRising,4000,200);
+// pros::delay(2000);
+//     //end of 5stack
+//     chassis.moveToPoint(-35.01,chassis.getPose().y-3,2000,{.forwards=false,.maxSpeed=90},false);
+//     cascadeSub->goToStage(5,autonCascadeRising);
+// pros::delay(2000);
+//     clawSub->extend();
+
+//     cascadeSub->goToStage(1, autonCascadeRising);
+//     pros::delay(500);
+//     chassis.moveToPoint(-57.01,32,2000,{.forwards=true,.maxSpeed=90},false);
+//     chassis.turnToHeading(320, 1000);
+// chassis.moveToPoint(-24,-10.03,4000,{.forwards=false,.maxSpeed=90},false);
 
     
     //end auton

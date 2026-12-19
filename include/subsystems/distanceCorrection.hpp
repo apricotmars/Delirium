@@ -12,11 +12,12 @@
 // ---------------------------------------------------------------------
 // Two ways to use it:
 //
-// 1. MANUAL (works in any coordinate frame, same as before):
-//      DistCorrection.reset(SensorSide::Left, OdomAxis::X);  // x = distance to the wall on the left
-//    Sets the axis to sensor reading + sensor offset. No checks.
+// 1. MANUAL (heading-aware, so the robot doesn't have to be square; details at reset() below):
+//      DistCorrection.reset(SensorSide::Left, OdomAxis::X);             // x = distance from center to that wall
+//      DistCorrection.resetToWall(SensorSide::Left, OdomAxis::X, -24);  // that wall is at x = -24 in your frame
+//      DistCorrection.resetToField(SensorSide::Left);                   // field coordinates, wall from settings
 //
-// 2. AUTOMATIC (needs odom in FIELD coordinates: (0,0) = field center, walls at +/- fieldHalf,
+// 2. AUTOMATIC (needs odom in FIELD coordinates: (0,0) = field center, walls at settings.wallPosX etc.,
 //    0 deg = facing +y, 90 deg = facing +x, the same frame the brain screen draws in):
 //      DistCorrection.addRect("goal", -10, -3, 10, 3);  // things on the field that block a sensor
 //      DistCorrection.addCircle("post", 0, 24, 2);
@@ -74,7 +75,13 @@ struct RayHit {
 
 // Tuning for the automatic resets
 struct AutoResetSettings {
-    float fieldHalf = 140.4f / 2.0f; // inches from field center to the inside of a wall
+    // Where each wall's inside face is, in field inches. Change one to move just that wall,
+    // or call DistCorrection.setFieldHalf(h) to put all four at +/- h.
+    float wallPosX = 140.4f / 2.0f;  // right wall   (x = +70.2)
+    float wallNegX = -140.4f / 2.0f; // left wall    (x = -70.2)
+    float wallPosY = 140.4f / 2.0f;  // far wall     (y = +70.2)
+    float wallNegY = -140.4f / 2.0f; // near wall    (y = -70.2)
+    float maxManualAngle = 30.0f;    // degrees. manual resets refuse beams more than this far from square
     float minRange = 2.0f;           // inches. closer than this is unreliable
     float maxRange = 70.0f;          // inches. the sensor gets noisy far away (max ~78")
     float maxBeamAngle = 10.0f;      // degrees. how far from square to the wall the beam may be
@@ -243,11 +250,55 @@ class distanceCorrection {
         }
     }
 
+    // Shared part of the manual resets: reads the sensor and works out, for `axis`,
+    // c   = how much of the beam points along +axis (cos of the angle off square, with sign)
+    // off = how far the sensor face is from the tracking center along that axis
+    bool manualMeasure(SensorSide side, OdomAxis axis, float& reading, float& c, float& off) {
+        const Sensor& s = sensors[(int)side];
+        lastError = "";
+        if (s.sensor == nullptr) { lastError = "that sensor is off (port 0)"; return false; }
+
+        lemlib::Pose p = chassis.getPose();
+        float sx, sy, beam;
+        sensorPose(s, p, sx, sy, beam);
+        float b = beam * DEG;
+        c = axis == OdomAxis::X ? std::sin(b) : std::cos(b);
+        off = axis == OdomAxis::X ? sx - p.x : sy - p.y;
+        if (std::fabs(c) < std::cos(settings.maxManualAngle * DEG)) {
+            lastError = "sensor isn't facing a wall on that axis (check heading / axis)";
+            return false;
+        }
+
+        reading = readInches(s);
+        lastReading = reading;
+        if (std::isnan(reading)) { lastError = "no valid reading (nothing seen or unplugged)"; return false; }
+        return true;
+    }
+
+    bool applyAxis(OdomAxis axis, float value) {
+        lemlib::Pose p = chassis.getPose();
+        lastValue = value;
+        lastShift = value - (axis == OdomAxis::X ? p.x : p.y);
+        if (axis == OdomAxis::X) chassis.setPose(value, p.y, p.theta);
+        else                     chassis.setPose(p.x, value, p.theta);
+        prevPose = chassis.getPose(); // so the auto task doesn't read this jump as the robot moving
+        return true;
+    }
+
     public:
     AutoResetSettings settings;
 
+    // Put all four walls at +/- half (field inches from the center)
+    void setFieldHalf(float half) {
+        settings.wallPosX = half;
+        settings.wallNegX = -half;
+        settings.wallPosY = half;
+        settings.wallNegY = -half;
+    }
+
     float lastReading = NAN;  // raw sensor reading (inches) from the last reset()
     float lastValue = NAN;    // what the axis was set to on the last reset()
+    float lastShift = NAN;    // how far the last manual reset moved the axis (inches)
     const char* lastError = ""; // why the last reset() returned false ("" if it worked)
 
     // last automatic reset (for the screen / debugging)
@@ -266,25 +317,54 @@ class distanceCorrection {
     }
 
     // ---------------- manual reset ----------------
+    //
+    // All three use the robot's heading, so the robot doesn't have to be square to the wall:
+    // the reading is turned into a perpendicular distance (reading * cos(angle off square)), and the
+    // sensor's offset from the tracking center is rotated by the heading too (with its sign, so a
+    // sensor mounted off to one side is handled right). They refuse if the beam is more than
+    // settings.maxManualAngle from square to `axis`, since then it isn't really measuring that axis.
+    //
+    //   reset(side, axis)            axis = distance from the tracking center to the wall (always positive).
+    //                                Same numbers as the old version when the robot is square.
+    //                                Use it when your odom has that wall at 0 and the robot on the + side.
+    //   resetToWall(side, axis, w)   axis = the real coordinate, given the wall is at `w` on that axis
+    //                                (in whatever frame your auton uses). Works on either side of the wall.
+    //   resetToField(side)           field coordinates: picks x or y from the heading and uses the wall
+    //                                positions in settings (wallPosX ... wallNegY). Refuses if the map says an
+    //                                obstacle is in the way.
+    //
+    // Afterwards: lastReading (raw inches), lastValue (what the axis was set to), lastShift (how far it
+    // moved), lastError ("" if it worked).
 
-    // Set `axis` to the distance from the wall this sensor sees.
     bool reset(SensorSide side, OdomAxis axis) {
+        float c, off, reading;
+        if (!manualMeasure(side, axis, reading, c, off)) return false;
+        // distance from the tracking center to the wall, measured square to the wall
+        float value = (reading * c + off) * (c > 0 ? 1.0f : -1.0f);
+        return applyAxis(axis, value);
+    }
+
+    bool resetToWall(SensorSide side, OdomAxis axis, float wall) {
+        float c, off, reading;
+        if (!manualMeasure(side, axis, reading, c, off)) return false;
+        // sensor face + reading along the beam lands on the wall: center + off + reading*c = wall
+        return applyAxis(axis, wall - reading * c - off);
+    }
+    bool resetToField(SensorSide side) {
         const Sensor& s = sensors[(int)side];
-        lastError = "";
         if (s.sensor == nullptr) { lastError = "that sensor is off (port 0)"; return false; }
+        float sx, sy, beam;
+        sensorPose(s, chassis.getPose(), sx, sy, beam);
+        float b = beam * DEG;
+        OdomAxis axis = std::fabs(std::sin(b)) >= std::fabs(std::cos(b)) ? OdomAxis::X : OdomAxis::Y;
 
-        float reading = readInches(s);
-        lastReading = reading;
-        if (std::isnan(reading)) { lastError = "no valid reading (nothing seen or unplugged)"; return false; }
+        RayHit hit = raycast(sx, sy, beam);
+        if (hit.wall == FieldWall::None && hit.obstacle) { lastError = "blocked by obstacle (field map)"; return false; }
 
-        bool sideSensor = (side == SensorSide::Left || side == SensorSide::Right);
-        float value = reading + std::fabs(sideSensor ? s.right : s.forward);
-        lastValue = value;
-
-        lemlib::Pose p = chassis.getPose();
-        if (axis == OdomAxis::X) chassis.setPose(value, p.y, p.theta);
-        else                     chassis.setPose(p.x, value, p.theta);
-        return true;
+        float c = axis == OdomAxis::X ? std::sin(b) : std::cos(b);
+        float wall = axis == OdomAxis::X ? (c > 0 ? settings.wallPosX : settings.wallNegX)
+                                         : (c > 0 ? settings.wallPosY : settings.wallNegY);
+        return resetToWall(side, axis, wall);
     }
 
     // ---------------- field map ----------------
@@ -304,13 +384,13 @@ class distanceCorrection {
         RayHit out;
         float h = headingDeg * DEG;
         float dx = std::sin(h), dy = std::cos(h);
-        float H = settings.fieldHalf;
+        const AutoResetSettings& w = settings;
 
         // field walls
-        if (dx > 1e-6f)  { float t = (H - x) / dx;  if (t < out.distance) { out.distance = t; out.wall = FieldWall::PosX; } }
-        if (dx < -1e-6f) { float t = (-H - x) / dx; if (t < out.distance) { out.distance = t; out.wall = FieldWall::NegX; } }
-        if (dy > 1e-6f)  { float t = (H - y) / dy;  if (t < out.distance) { out.distance = t; out.wall = FieldWall::PosY; } }
-        if (dy < -1e-6f) { float t = (-H - y) / dy; if (t < out.distance) { out.distance = t; out.wall = FieldWall::NegY; } }
+        if (dx > 1e-6f)  { float t = (w.wallPosX - x) / dx; if (t < out.distance) { out.distance = t; out.wall = FieldWall::PosX; } }
+        if (dx < -1e-6f) { float t = (w.wallNegX - x) / dx; if (t < out.distance) { out.distance = t; out.wall = FieldWall::NegX; } }
+        if (dy > 1e-6f)  { float t = (w.wallPosY - y) / dy; if (t < out.distance) { out.distance = t; out.wall = FieldWall::PosY; } }
+        if (dy < -1e-6f) { float t = (w.wallNegY - y) / dy; if (t < out.distance) { out.distance = t; out.wall = FieldWall::NegY; } }
         out.distance = std::fmax(out.distance, 0.0f);
 
         // rectangles (slab method). Starting inside one counts as blocked at 0.

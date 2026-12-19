@@ -120,7 +120,7 @@ lemlib::Chassis chassis(drivetrain, linearController, angularController, sensors
 // offsets: inches from the tracking center to the sensor face. (Has to come after chassis.)
   distanceCorrection DistCorrection(chassis,
       {.port = 3, .forward = 0, .right = -6.0},   // left sensor
-      {.port = 0, .forward = 0, .right = 6.0},    // right sensor
+      {.port = 4, .forward = 0, .right = 6.0},    // right sensor
       {.port = 0, .forward = 7.5, .right = 0},    // front sensor
       {.port = 0});      
 /**
@@ -146,8 +146,8 @@ void initialize() {
     // --- automatic distance resets (see subsystems/distanceCorrection.hpp) ---
     // Field objects that block the sensors, in FIELD inches ((0,0) = field center, walls at +/-70.2).
     // Draw them a bit bigger than the real thing. Replace these with the real field elements.
-    // DistCorrection.addRect("goal", -10, -3, 10, 3);      // two opposite corners
-    // DistCorrection.addCircle("post", 0, 24, 2);          // center x, y, radius
+    DistCorrection.addRect("goal", 0, 0, 10, 3);      // two opposite corners
+    DistCorrection.addCircle("post", 0, 0, 4.7);          // center x, y, radius
     // DistCorrection.startAuto();
     // Only turn it on when odom is in field coordinates. closeAuton uses setPose(0,0,0), so not there.
     // DistCorrection.setAutoEnabled(true);
