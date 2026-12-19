@@ -142,6 +142,18 @@ void initialize() {
 
     chassis.calibrate(); // calibrate sensors (also zeroes both tracking wheels)
     Cascade.rotationSensor.reset_position();
+    
+    // --- automatic distance resets (see subsystems/distanceCorrection.hpp) ---
+    // Field objects that block the sensors, in FIELD inches ((0,0) = field center, walls at +/-70.2).
+    // Draw them a bit bigger than the real thing. Replace these with the real field elements.
+    // DistCorrection.addRect("goal", -10, -3, 10, 3);      // two opposite corners
+    // DistCorrection.addCircle("post", 0, 24, 2);          // center x, y, radius
+    // DistCorrection.startAuto();
+    // Only turn it on when odom is in field coordinates. closeAuton uses setPose(0,0,0), so not there.
+    // DistCorrection.setAutoEnabled(true);
+
+
+    
     // the default rate is 50. however, if you need to change the rate, you
     // can do the following.
     // lemlib::bufferedStdout().setRate(...);
