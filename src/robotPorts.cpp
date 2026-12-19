@@ -67,9 +67,12 @@ lemlib::Chassis chassis(drivetrain, linearController, angularController, sensors
 // Only runs when you call DistCorrection.updateX() / updateY(). Has to come after chassis.
 // port 0 = no sensor there (ignored, and not drawn on the brain screen).
 // offsets: inches from the tracking center to the sensor face.
+// height: inches from the floor to the middle of the sensor face. Sets how far away a wall can be before
+// the sensor's cone goes over the top of it (see USABLE RANGE in subsystems/distanceCorrection.hpp).
+// MEASURE THESE on the robot. 0 = skip that check.
 distanceCorrection DistCorrection(chassis,
-                                  {.port = 3, .forward = 0, .right = -6.0},  // left
-                                  {.port = 4, .forward = 0, .right = 6.0},   // right
+                                  {.port = 3, .forward = 0, .right = -6.0, .height = 4.0},  // left
+                                  {.port = 4, .forward = 0, .right = 6.0, .height = 4.0},   // right
                                   {.port = 0, .forward = 7.5, .right = 0},   // front
                                   {.port = 0});                              // back
 

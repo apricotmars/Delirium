@@ -5,7 +5,7 @@
 
 // true = brain screen auton selector on.
 // false = selector doesn't start and autonomous() always runs alternateAuton().
-constexpr bool USE_AUTON_SELECTOR = false;
+constexpr bool USE_AUTON_SELECTOR = true;
 
 void initialize() {
     // custom auton selector (don't call pros::lcd::initialize() with it on, it would hide the selector)

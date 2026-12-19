@@ -26,7 +26,8 @@
 //      DistCorrection.setAutoEnabled(false);   // e.g. for an auton that uses setPose(0,0,0)
 //
 //    Every cycle, for each plugged-in sensor, it raycasts from where odom thinks the sensor is:
-//      - the beam must hit a field WALL first (not an obstacle) within minRange..maxRange,
+//      - the beam must hit a field WALL first (not an obstacle) within minRange..effectiveMaxRange()
+//        (see USABLE RANGE below),
 //      - the beam must be within maxBeamAngle of square to that wall,
 //      - the edges of the sensor's cone (+/- coneHalfAngle) must hit the same wall, with no obstacle,
 //        so a nearby obstacle or the corner can't be what the sensor actually sees.
@@ -38,6 +39,19 @@
 //    It averages (reading - expected) instead of the raw reading, so slow driving during the
 //    3 reads doesn't smear the result.
 //
+// USABLE RANGE (effectiveMaxRange): the auto resets ignore a wall further away than the SMALLEST of
+//   1. settings.maxRange: hard cap. The sensor's spec range is 20-2000 mm (~78.7").
+//   2. Accuracy: VEX spec is about +/-15 mm under 200 mm, and about 5% of the distance beyond that.
+//      Past the distance where that error would be more than settings.maxSensorError, a reset could
+//      make odom WORSE, not better. 5% of d <= maxSensorError  ->  d <= maxSensorError / 0.05.
+//      (default 2.5" -> 50")
+//   3. Field of view: the beam is a cone (+/- coneHalfAngle). At distance d the cone is d*tan(half)
+//      tall above the sensor's center line, so past (wallHeight - sensor height) / tan(half) the top
+//      of the cone goes OVER the wall and the sensor can pick up whatever is behind it (people,
+//      other fields). With a 12 deg cone, a 4" high sensor and a 12" wall that's ~37.6".
+//      Set each sensor's .height (inches, floor to the middle of the sensor face). 0 = skip this check.
+//   predictedError(d) gives the expected sensor error at a distance, in inches.
+//
 // Obstacles are rectangles (axis-aligned, by corners) and circles, in field inches.
 // Draw them a little BIGGER than the real thing: the sensor cone is wide.
 // =====================================================================
@@ -47,10 +61,12 @@ enum class OdomAxis { X, Y };
 
 // One distance sensor. port 0 = not plugged in.
 // forward / right: inches from the robot's tracking center to the FACE of the sensor.
+// height: inches from the floor to the middle of the sensor face (0 = unknown, skip the wall-top check).
 struct DistanceSensorSetup {
     std::uint8_t port = 0;
     float forward = 0;
     float right = 0;
+    float height = 0;
 };
 
 // Something on the field that blocks a sensor. Field inches.
@@ -83,9 +99,17 @@ struct AutoResetSettings {
     float wallNegY = -140.4f / 2.0f; // near wall    (y = -70.2)
     float maxManualAngle = 30.0f;    // degrees. manual resets refuse beams more than this far from square
     float minRange = 2.0f;           // inches. closer than this is unreliable
-    float maxRange = 70.0f;          // inches. the sensor gets noisy far away (max ~78")
+    float maxRange = 70.0f;          // inches. hard cap (spec max is 2000 mm ~ 78.7"). See USABLE RANGE above
     float maxBeamAngle = 10.0f;      // degrees. how far from square to the wall the beam may be
-    float coneHalfAngle = 12.0f;     // degrees. half the sensor's detection cone, used for the clearance check
+    float coneHalfAngle = 12.0f;     // degrees. half the sensor's detection cone (VEX only says "narrow";
+                                     // ~12 deg is the commonly measured value). Used for the clearance check
+                                     // and the wall-top range limit
+    // accuracy model, from the VEX spec: +/-15 mm under 200 mm, ~5% of the distance beyond that
+    float nearErrorInches = 15.0f / 25.4f; // ~0.59"
+    float nearErrorLimit = 200.0f / 25.4f; // ~7.9"
+    float farErrorFraction = 0.05f;
+    float maxSensorError = 2.5f;     // inches. don't auto-reset from a wall whose predicted error is bigger
+    float wallHeight = 12.0f;        // inches. floor to top of the field perimeter wall. MEASURE YOUR FIELD
     float maxLinearSpeed = 3.0f;     // inches/second. "moving very slow"
     float maxTurnSpeed = 15.0f;      // degrees/second
     int samples = 3;                 // reads to average
@@ -101,6 +125,7 @@ class distanceCorrection {
         float forward = 0;
         float right = 0;
         float angle = 0; // which way it points, degrees from the front
+        float height = 0; // floor to sensor center, inches (0 = unknown)
 
         // automatic reset state
         int count = 0;
@@ -130,6 +155,7 @@ class distanceCorrection {
         out.forward = s.forward;
         out.right = s.right;
         out.angle = angle;
+        out.height = s.height;
         return out;
     }
 
@@ -163,7 +189,12 @@ class distanceCorrection {
 
         if (hit.wall == FieldWall::None) { s.status = hit.obstacle ? "blocked by obstacle" : "no wall"; return false; }
         if (hit.distance < settings.minRange) { s.status = "too close"; return false; }
-        if (hit.distance > settings.maxRange) { s.status = "too far"; return false; }
+        if (hit.distance > maxRangeFor(s)) {
+            s.status = hit.distance > settings.maxRange      ? "too far"
+                     : hit.distance > accuracyLimit()        ? "too far: inaccurate"
+                                                             : "too far: cone over wall";
+            return false;
+        }
 
         // beam square enough to the wall?
         float b = beam * DEG;
@@ -178,6 +209,26 @@ class distanceCorrection {
         }
         s.status = "clean";
         return true;
+    }
+
+    // Farthest wall distance where the predicted error is still <= maxSensorError
+    float accuracyLimit() const {
+        if (settings.maxSensorError < settings.nearErrorInches) return 0; // can't even trust close reads
+        if (settings.farErrorFraction <= 0) return INFINITY;
+        return std::fmax(settings.nearErrorLimit, settings.maxSensorError / settings.farErrorFraction);
+    }
+
+    // Farthest wall distance before the top of the cone goes over the wall (INFINITY if height unknown)
+    float fovLimit(const Sensor& s) const {
+        if (s.height <= 0) return INFINITY;
+        float above = settings.wallHeight - s.height;
+        if (above <= 0) return 0; // sensor is above the wall: it can't see it properly
+        float t = std::tan(settings.coneHalfAngle * DEG);
+        return t > 1e-6f ? above / t : INFINITY;
+    }
+
+    float maxRangeFor(const Sensor& s) const {
+        return std::fmin(settings.maxRange, std::fmin(accuracyLimit(), fovLimit(s)));
     }
 
     // One cycle of the automatic resets
@@ -466,6 +517,21 @@ class distanceCorrection {
 
     // Or call this yourself every loop instead of startAuto() (e.g. from your own task)
     void updateAuto() { autoStep(); }
+
+    // Expected sensor error (inches) for a reading at `distance` inches, from the VEX accuracy spec
+    float predictedError(float distance) const {
+        if (distance <= settings.nearErrorLimit) return settings.nearErrorInches;
+        return std::fmax(settings.nearErrorInches, distance * settings.farErrorFraction);
+    }
+
+    // Farthest wall (inches along the beam) the auto resets will use for this sensor: the smallest of
+    // settings.maxRange, the accuracy limit and the field-of-view (cone over the wall) limit.
+    // 0 = left, 1 = right, 2 = front, 3 = back. 0 if that sensor is off.
+    float effectiveMaxRange(int i) const {
+        if (i < 0 || i >= SENSOR_COUNT || sensors[i].sensor == nullptr) return 0;
+        return maxRangeFor(sensors[i]);
+    }
+    float effectiveMaxRange(SensorSide side) const { return effectiveMaxRange((int)side); }
 
     // What the automatic reset is doing with a sensor ("clean", "moving", "blocked by obstacle", "reset", ...)
     const char* autoStatus(SensorSide side) const { return sensors[(int)side].status; }
