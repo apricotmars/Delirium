@@ -151,9 +151,65 @@ void initialize() {
     
     // --- automatic distance resets (see subsystems/distanceCorrection.hpp) ---
     // Field objects that block the sensors, in FIELD inches ((0,0) = field center, walls at +/-70.2).
-    // Draw them a bit bigger than the real thing. Replace these with the real field elements.
-    DistCorrection.addRect("goal", 0, 0, 10, 3);      // two opposite corners
-    DistCorrection.addCircle("post", 0, 0, 4.7);          // center x, y, radius
+    // ===================== FIELD MAP (field inches, (0,0) = center, +y = top of field image) =====================
+    // Everything is padded a bit beyond its real size to cover the sensor cone.
+
+    // ---- Goals (red/blue squares, ~5.5" real -> 9" box) ----
+    DistCorrection.addRect("blueGoal1",  19.5,  43.5,  28.5,  52.5);   // ( 24,  48)
+    DistCorrection.addRect("blueGoal2",  43.5,  19.5,  52.5,  28.5);   // ( 48,  24)
+    DistCorrection.addRect("redGoal1",  -52.5, -28.5, -43.5, -19.5);   // (-48, -24)
+    DistCorrection.addRect("redGoal2",  -28.5, -52.5, -19.5, -43.5);   // (-24, -48)
+
+    // ---- Cross/arrow elements on the diagonal tape (~14" tip to tip -> r 8) ----
+    DistCorrection.addCircle("cross1", -48,  48, 8.0);
+    DistCorrection.addCircle("cross2", -24,  24, 8.0);
+    DistCorrection.addCircle("cross3",  24, -24, 8.0);
+    DistCorrection.addCircle("cross4",  48, -48, 8.0);
+
+    // ---- Yellow pins on the field (~2.5" real -> r 3.5) ----
+    DistCorrection.addCircle("pinCenter",  0,   0, 3.5);
+    DistCorrection.addCircle("pin1",     -24,  48, 3.5);
+    DistCorrection.addCircle("pin2",      48,  48, 3.5);
+    DistCorrection.addCircle("pin3",     -48,  24, 3.5);
+    DistCorrection.addCircle("pin4",      24,  24, 3.5);
+    DistCorrection.addCircle("pin5",     -24, -24, 3.5);
+    DistCorrection.addCircle("pin6",      48, -24, 3.5);
+    DistCorrection.addCircle("pin7",     -48, -48, 3.5);
+    DistCorrection.addCircle("pin8",      24, -48, 3.5);
+
+    // ---- Red/blue pins at the corners of the center diamond (r 3.5) ----
+    DistCorrection.addCircle("diamondTop",     0,  24, 3.5);
+    DistCorrection.addCircle("diamondBottom",  0, -24, 3.5);
+    DistCorrection.addCircle("diamondLeft",  -24,   0, 3.5);
+    DistCorrection.addCircle("diamondRight",  24,   0, 3.5);
+
+    // ---- Stacks of 3 pins against the walls (~9.5" x 3" real -> 13" x 6") ----
+    // top wall
+    DistCorrection.addRect("wallStackT1", -30.5,  64.0, -17.5,  70.2);
+    DistCorrection.addRect("wallStackT2",  17.5,  64.0,  30.5,  70.2);
+    // bottom wall
+    DistCorrection.addRect("wallStackB1", -30.5, -70.2, -17.5, -64.0);
+    DistCorrection.addRect("wallStackB2",  17.5, -70.2,  30.5, -64.0);
+    // left wall
+    DistCorrection.addRect("wallStackL1", -70.2,  17.5, -64.0,  30.5);
+    DistCorrection.addRect("wallStackL2", -70.2, -30.5, -64.0, -17.5);
+    // right wall
+    DistCorrection.addRect("wallStackR1",  64.0,  17.5,  70.2,  30.5);
+    DistCorrection.addRect("wallStackR2",  64.0, -30.5,  70.2, -17.5);
+
+    // ---- Small corner elements on the left/right walls (inside the red/blue tape boxes) ----
+    DistCorrection.addRect("cornerTL", -70.2,  55.0, -65.0,  65.0);
+    DistCorrection.addRect("cornerBL", -70.2, -65.0, -65.0, -55.0);
+    DistCorrection.addRect("cornerTR",  65.0,  55.0,  70.2,  65.0);
+    DistCorrection.addRect("cornerBR",  65.0, -65.0,  70.2, -55.0);
+
+    // ---- Yellow bars in the middle of each wall (only if they stick out into the field) ----
+    // DistCorrection.addRect("barTop",    -15.0,  67.5,  15.0,  70.2);
+    // DistCorrection.addRect("barBottom", -15.0, -70.2,  15.0, -67.5);
+    // DistCorrection.addRect("barLeft",   -70.2, -15.0, -67.5,  15.0);
+    // DistCorrection.addRect("barRight",   67.5, -15.0,  70.2,  15.0);
+    // 
+             // center x, y, radius
     // DistCorrection.startAuto();
     // Only turn it on when odom is in field coordinates. closeAuton uses setPose(0,0,0), so not there.
     // DistCorrection.setAutoEnabled(true);
@@ -212,14 +268,25 @@ ASSET(example_txt); // '.' replaced with "_" to make c++ happy
  *
  * Runs the auton picked on the brain screen. The autons themselves are in autonomous/autonomousRoutines.hpp
  */
-void autonomous() {
-    if (USE_AUTON_SELECTOR) {
-        autonRunPicked();
-    } else {
-        // selector is off: this auton always runs. Swap in farAuton / SkillsAuton / playoffAuton as needed.
-        closeAuton(chassis, &Cascade, &Claw);
-    }
+// The alternate auton: runs when the selector is off, and on controller runs (Timed Run / skills) when it's on.
+// Swap in farAuton / SkillsAuton / playoffAuton as needed.
+// ALTERNATE_ROUTE: its route preview, so the Robot info screen can place it on the field (nullptr = raw odom).
+// e.g. SkillsAuton goes with &SKILLS_ROUTE.
+const AutonRoute* const ALTERNATE_ROUTE = nullptr;
+void alternateAuton() {
+    closeAuton(chassis, &Cascade, &Claw);
+}
 
+void autonomous() {
+    if (!USE_AUTON_SELECTOR) {
+        alternateAuton();
+    } else if (autonFromController()) {
+        // started from the controller: skip the picked auton, show odom / field spot / motor temps
+        autonShowInfo(ALTERNATE_ROUTE);
+        alternateAuton();
+    } else {
+        autonRunPicked();
+    }
 }
 
 /**

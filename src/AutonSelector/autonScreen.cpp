@@ -750,9 +750,20 @@ const char* distanceName(int port) {
   return nullptr;
 }
 
+// Set by autonShowInfo() for a controller run: the field spot uses this route's start instead of the picked auton's.
+// infoRouteSet with a null infoRoute = no route, show odom as field inches straight.
+std::atomic<bool> infoRouteSet{false};
+std::atomic<const AutonRoute*> infoRoute{nullptr};
+std::atomic<bool> infoRequested{false};  // autonShowInfo() was called, uiTick switches screens
+
 // Where odom thinks the robot is, on the field (uses the picked auton's start spot)
 RoutePose livePose() {
   lemlib::Pose pose = chassis.getPose();
+  if (infoRouteSet) {
+    const AutonRoute* r = infoRoute;
+    if (r == nullptr) return {pose.x, pose.y, pose.theta};
+    return routeOdomToField(*r, pose.x, pose.y, pose.theta);
+  }
   if (autons().empty()) return {pose.x, pose.y, pose.theta};
   return routeOdomToField(autons()[picked].route, pose.x, pose.y, pose.theta);
 }
@@ -1017,11 +1028,21 @@ void buildInfo() {
 
 void showInfo() {
   page = Page::INFO;
-  setText(infAuton, "Picked: " + titleOf(picked));
-  setText(infNote, "Field spot assumes the robot started where " + titleOf(picked) + " starts");
   infMap.plan = nullptr;
-  infMap.showStart = hasRoute(picked);
-  if (infMap.showStart) infMap.start = autons()[picked].route.start;
+  if (infoRouteSet) {
+    // controller run (Timed Run / skills): the alternate auton is running, not the picked one
+    const AutonRoute* r = infoRoute;
+    setText(infAuton, "Controller run: alternate auton");
+    setText(infNote, r ? "Field spot assumes the robot started where the alternate auton starts"
+                       : "No route for the alternate auton: field spot is raw odom");
+    infMap.showStart = r != nullptr && !r->steps.empty();
+    if (infMap.showStart) infMap.start = r->start;
+  } else {
+    setText(infAuton, "Picked: " + titleOf(picked));
+    setText(infNote, "Field spot assumes the robot started where " + titleOf(picked) + " starts");
+    infMap.showStart = hasRoute(picked);
+    if (infMap.showStart) infMap.start = autons()[picked].route.start;
+  }
   infoUpdate();
   infLastUpdate = pros::millis();
   lv_screen_load(infScreen);
@@ -1225,7 +1246,11 @@ void uiTick(lv_timer_t*) {
     editorBuild();
     built = true;
     llemuWasOn = false;
-    showSelector();
+    // a controller run can start the auton before the screen is built: go straight to Robot info
+    if (infoRequested.exchange(false))
+      showInfo();
+    else
+      showSelector();
     return;
   }
 
@@ -1239,6 +1264,12 @@ void uiTick(lv_timer_t*) {
       lv_obj_remove_local_style_prop(s, LV_STYLE_BG_COLOR, 0);
       lv_obj_invalidate(s);
     }
+  }
+
+  // autonShowInfo() was called (controller Timed Run / skills run): leave whatever screen is up for Robot info
+  if (infoRequested.exchange(false)) {
+    if (page == Page::EDITOR || page == Page::STEP) editorLeave();
+    showInfo();
   }
 
   std::vector<lv_obj_t*> editor = editorScreens();  // {editor, block editor}
@@ -1296,6 +1327,21 @@ void autonRunPicked() {
   int i = picked;
   if (i < 0 || i >= (int)autons().size() || !autons()[i].run) return;
   autons()[i].run();
+}
+
+bool autonFromController() {
+  // On a real field (or a match with a competition switch) the program has been running for a long time,
+  // disabled, before autonomous starts. A controller Timed Run / skills run starts autonomous right after
+  // initialize(). Field control is never treated as a controller run, so a brownout restart during a real
+  // match still runs the picked auton.
+  if (pros::competition::is_field_control()) return false;
+  return pros::millis() < CONTROLLER_RUN_MS;
+}
+
+void autonShowInfo(const AutonRoute* route) {
+  infoRoute = route;
+  infoRouteSet = true;
+  infoRequested = true;  // uiTick (LVGL's task) does the screen change
 }
 
 void autonScreenStart() {

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -126,6 +127,19 @@ void autonScreenStart();
 // Runs the auton picked on the brain screen. autonomous() calls this.
 // It always runs the C++ function. Edits made on the brain are only for testing (see below).
 void autonRunPicked();
+
+// Controller runs: the V5 controller's Timed Run (15 s auton + driver) and skills runs start the program and
+// go straight into autonomous. autonomous() uses this to run the alternate auton instead of the picked one.
+// True when autonomous starts less than CONTROLLER_RUN_MS after the program started and there's no field control.
+// If it's ever wrong for you, change CONTROLLER_RUN_MS (initialize() has to finish before autonomous starts,
+// so it must be longer than chassis.calibrate() takes).
+inline constexpr uint32_t CONTROLLER_RUN_MS = 10000;
+bool autonFromController();
+
+// Leaves the selector (or whatever screen is up) for the Robot info screen: odom, the spot on the field,
+// the cascade, and every motor's temperature. route = the running auton's route, so the field spot starts
+// where it starts (nullptr = show odom as field inches straight). Safe to call from autonomous().
+void autonShowInfo(const AutonRoute* route = nullptr);
 
 // ---------------------------------------------------------------------
 // Auton editor (brain screen, only when no competition switch is plugged in)
