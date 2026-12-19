@@ -78,11 +78,11 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
    chassis.moveToPoint(-24.767, -23.092,2000,{.forwards=true,.maxSpeed=90},false);
     chassis.turnToHeading(220, 1000);
     clawSub->extend();
-    //drives for second pin and grabs it...
+    //drives for third pin and grabs it...
    chassis.moveToPoint(-47.193, -46.562,2000,{.forwards=false,.maxSpeed=90},false);
    
    
-   //grabs second pin
+   //grabs third pin
     chassis.turnToHeading(0, 1000);
     DistCorrection.resetToWall(SensorSide::Right, OdomAxis::X, -70.0);
     chassis.moveToPoint(-45.193, -30.562,2000,{.forwards=false,.maxSpeed=90},false);

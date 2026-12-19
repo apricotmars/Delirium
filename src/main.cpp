@@ -19,6 +19,13 @@ void initialize() {
     chassis.calibrate(); // calibrate sensors (also zeroes the tracking wheels)
     Cascade.rotationSensor.reset_position();
 
+    // AI vision sensor (see subsystems/aiVision.hpp)
+    Vision.init();
+    addFieldTags();
+    // Background AprilTag corrections. Same rule as DistCorrection: only with odom in field coordinates.
+    // Vision.startAuto();
+    // Vision.setAutoEnabled(true);
+
     // automatic distance resets (see subsystems/distanceCorrection.hpp)
     addFieldObstacles();
     // Only turn auto on when odom is in field coordinates. closeAuton uses setPose(0,0,0), so not there.

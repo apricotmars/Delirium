@@ -105,9 +105,9 @@ public:
     int maxAutoCloseDistanceMM = 400; // cap on the speed-adjusted trigger distance (mm)
     // ---------------- lift after pickup ----------------
     bool liftAfterPickupEnabled = true; // raise the cascade after the sensor closes the claw
-    int liftDelayMs = 250;         // wait this long after closing before lifting (ms)
+    int liftDelayMs = 65;         // wait this long after closing before lifting (ms)
     int liftStage = 5;             // default stage to lift to
-    int rearmMarginMM = 50;        // pin must move this much farther than the trigger distance before it can trigger again
+    int rearmMarginMM = 200;        // pin must move this much farther than the trigger distance before it can trigger again
     int confirmTimeMs = 20;        // pin must be seen this long before closing (filters out noise; 0 = instant)
     int loopDelayMs = 10;          // how often the sensor is checked
     bool closeExtends = false;     // false: retract() closes the claw, extend() opens it. Set true if that's ever flipped

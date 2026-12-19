@@ -133,3 +133,38 @@ void addFieldObstacles() {
     // d.addRect("barLeft",   -70.2, -15.0, -67.5,  15.0);
     // d.addRect("barRight",   67.5, -15.0,  70.2,  15.0);
 }
+
+// ============================== AI VISION SENSOR ==============================
+// Has to come after chassis. See subsystems/aiVision.hpp for how to use it.
+// CHANGE THESE: port, and where the lens is (inches from the tracking center, + = forward / right).
+// yaw: degrees the camera is turned from the robot's front (+ = right, 180 = looking backwards).
+// Mount it LEVEL: a camera tilted up or down reads distances short.
+aiVision Vision(chassis, {.port = 12, .forward = 6.0, .right = 0, .yaw = 0});
+
+// Field objects. kind/id: what the sensor reports them as:
+//   VisionKind::AIObject + the AI model's class id, or VisionKind::Color + a color signature id (1-7)
+//   set up in the AI Vision Utility (or Vision.setColor(id, r, g, b) in initialize()).
+// width: real width in inches as the camera sees it. MEASURE THESE, distance is only as good as this number.
+// minAspect / maxAspect: box height / width. A single pin is about as tall as wide, a 3-pin stack ~3x.
+//   Check what the sensor actually reports (print h / w) and set these between the two.
+VisionTarget CUP       {.name = "cup",       .kind = VisionKind::Color, .id = 1, .width = 4.0,                   // MEASURE
+                        .minAspect = 0.5, .maxAspect = 2.5};
+VisionTarget PIN       {.name = "pin",       .kind = VisionKind::Color, .id = 2, .width = 2.5,
+                        .minAspect = 0.3, .maxAspect = 1.8};
+VisionTarget PIN_STACK {.name = "pinStack",  .kind = VisionKind::Color, .id = 2, .width = 2.5,
+                        .minAspect = 1.8, .maxAspect = 6.0};
+
+// TAG MAP: field inches of each tag's CENTER ((0,0) = field center, +y = top of the field image, walls at +/-70.2),
+// and the edge length of its black square in inches.
+// addTag(id, x, y, size)
+// Nothing here yet: put in the real tags (where they are on your field, which ids, what size). Until then
+// estimatePose()/correctOdom() find nothing, but lockOnTag() still works (it just centers the tag).
+void addFieldTags() {
+    auto& v = Vision;
+    (void)v;
+    // examples, a tag in the middle of each wall at 8" up:
+    // v.addTag(1,     0,  70.2, 6.0);  // top wall
+    // v.addTag(2,  70.2,     0, 6.0);  // right wall
+    // v.addTag(3,     0, -70.2, 6.0);  // bottom wall
+    // v.addTag(4, -70.2,     0, 6.0);  // left wall
+}

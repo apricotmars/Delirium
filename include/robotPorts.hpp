@@ -6,6 +6,7 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/claw.hpp"
 #include "subsystems/distanceCorrection.hpp"
+#include "subsystems/aiVision.hpp"
 
 // controller
 extern pros::Controller controller;
@@ -31,3 +32,11 @@ extern claw Claw;
 extern distanceCorrection DistCorrection;
 // adds the field objects that block the distance sensors (call once, from initialize())
 void addFieldObstacles();
+
+// AI vision sensor: AprilTag position, tag lock-on, cups / pin stacks (see subsystems/aiVision.hpp)
+extern aiVision Vision;
+extern VisionTarget CUP;
+extern VisionTarget PIN;
+extern VisionTarget PIN_STACK;
+// puts the field's AprilTags in Vision's tag map (call once, from initialize())
+void addFieldTags();
