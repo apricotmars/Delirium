@@ -51,7 +51,6 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
     // starts raising while the robot keeps driving (goToStage runs in its own task)
     if (cascadeSub) cascadeSub->goToStage(1, autonCascadeRising);
     chassis.moveToPoint(-47.273,-13.774,1300,{.forwards=false,.maxSpeed=60},false);
-    
     cascadeSub->goToStage(3, autonCascadeRising,3000,75);
     pros::delay(500);
     clawSub->extend();//126
@@ -65,15 +64,6 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
     clawSub->setAutoClose(true);
     chassis.turnToPoint(-30.613, -17.853, 1300, {.forwards = false});
     chassis.moveToPoint(-30.613, -17.853, 1300, {.forwards = false, .maxSpeed = 60}, false);
-    timer=0;
-    while(!(clawSub->getAutoClose())){
-        if(timer>10){
-            break;
-        }
-        pros::delay(100);
-        timer++;
-    }
-    cascadeSub->goToStage(2, autonCascadeRising,2000);
     pros::delay(1000);
     // chassis.turnToHeading(47, 1000);
 
@@ -90,16 +80,8 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
     clawSub->extend();
     //drives for second pin and grabs it...
    chassis.moveToPoint(-47.193, -46.562,2000,{.forwards=false,.maxSpeed=90},false);
-    timer=0;
-    while(!(clawSub->getAutoClose())){
-        if(timer>200){
-            break;
-        }
-        pros::delay(10);
-        timer++;
-    }
-    cascadeSub->goToStage(2, autonCascadeRising,2000);
-
+   
+   
    //grabs second pin
     chassis.turnToHeading(0, 1000);
     DistCorrection.resetToWall(SensorSide::Right, OdomAxis::X, -70.0);

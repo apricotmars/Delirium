@@ -7,7 +7,7 @@
 #include "subsystems/claw.hpp"
 #include "subsystems/distanceCorrection.hpp"
 #include "autonomous/autonomousRoutines.hpp" // all the autons, plus the brain screen auton selector
-
+#include "lemlib/chassis/odom.hpp"
 // set to true to turn the brain screen auton selector back on.
 // while false, the selector doesn't start and autonomous() always runs the one auton written in autonomous() below.
 constexpr bool USE_AUTON_SELECTOR = false;
@@ -38,7 +38,13 @@ cascade Cascade(c_LeftMotorPort,c_RightMotorPort,rotationSensorPort,cascadeLimit
 char clawPort='D';
 // distance sensor that looks into the claw for auto-close. CHANGE THIS to the real smart port.
 std::uint8_t clawDistancePort=15;//
-claw Claw(clawPort, clawDistancePort);
+// speed kp: extra mm of trigger distance per inch/sec of robot speed (full speed is roughly 60-70 in/s). TUNE THIS.
+float clawSpeedKp = 1.0f;
+claw Claw(clawPort, clawDistancePort, &Cascade, clawSpeedKp, [] {
+    // robot speed from LemLib odometry (inches per second)
+    lemlib::Pose v = lemlib::getSpeed();
+    return static_cast<float>(std::hypot(v.x, v.y));
+});
 // auto-close: Claw.setAutoClose(true) / Claw.setAutoClose(false)
 // tune with Claw.autoCloseDistanceMM (default 50 mm), see subsystems/claw.hpp
 
@@ -272,23 +278,25 @@ void opcontrol() {
 
     //CLAW Auto-clamp
     if(X_curr&& !x_prev){
-  bool ok=DistCorrection.reset(SensorSide::Left, OdomAxis::Y);
-    // lemlib::Pose p = chassis.getPose();
-    // pros::lcd::print(4, "pressed  ok=%d  shift=%.2f", ok, DistCorrection.lastShift);
-    // pros::lcd::print(5, "read=%.2f in  x=%.2f y=%.2f", DistCorrection.lastReading, p.x, p.y);
-    // pros::lcd::print(6, "%s", DistCorrection.lastError);
+        Claw.speedKp += 0.1f;
+        controller.print(0, 0, "claw kp: %.2f   ", Claw.speedKp);
+//   bool ok=DistCorrection.reset(SensorSide::Left, OdomAxis::Y);
+//     // lemlib::Pose p = chassis.getPose();
+//     // pros::lcd::print(4, "pressed  ok=%d  shift=%.2f", ok, DistCorrection.lastShift);
+//     // pros::lcd::print(5, "read=%.2f in  x=%.2f y=%.2f", DistCorrection.lastReading, p.x, p.y);
+//     // pros::lcd::print(6, "%s", DistCorrection.lastError);
 
   
-  Claw.setAutoClose(!clawAutoClose);
-        clawAutoClose = !clawAutoClose;
-        if(clawAutoClose){
-            controller.rumble("...");
+//   Claw.setAutoClose(!clawAutoClose);
+//         clawAutoClose = !clawAutoClose;
+//         if(clawAutoClose){
+//             controller.rumble("...");
 
-        } else {
-            Claw.setAutoClose(false);
-            controller.rumble(".--");
+//         } else {
+//             Claw.setAutoClose(false);
+//             controller.rumble(".--");
 
-        }
+//         }
     }
     ldown_prev = ldown_curr;
     r1_prev = r1_curr;
