@@ -6,7 +6,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
 #include <optional>
 #include <vector>
 
@@ -20,6 +24,10 @@
 // 1. WHERE AM I (AprilTags). Needs the tag map (addTag) and odom heading (the IMU) to be right:
 //      auto est = Vision.estimatePose();          // std::optional<VisionPoseEstimate>, doesn't touch odom
 //      Vision.correctOdom();                      // estimate + sanity checks, then moves odom x/y
+//    Identical tags (e.g. the same id on all 4 sides of a goal): Vision.addGoalTags(...). Each sighting is matched
+//    to the side whose face points at the camera (and is turned the way the picture shows), then the copy that
+//    puts the robot closest to odom. So odom has to be roughly right already (within a couple of inches when
+//    the camera sees a goal corner-on); it corrects drift, it can't find the robot from nothing.
 //      Vision.startAuto(); Vision.setAutoEnabled(true);   // keep correcting in the background
 //
 // 2. LOCK ONTO A TAG (turns the robot so its front points at tag `id`):
@@ -27,6 +35,7 @@
 //      chassis.arcade(fwd, Vision.aimAtTag(5, turn));   // driver aim assist: hold a button, call every loop
 //
 // 3. FIELD OBJECTS (cups, pin stacks). Describe each with a VisionTarget (see robotPorts.cpp), then:
+//    The sensor's AI model finds the pieces by itself; Vision.printDetections() shows what it reports.
 //      Vision.lockOnObject(CUP, 1500);            // turn the robot onto the closest cup (live, own loop)
 //      Vision.turnToObject(CUP, 1000);            // OR: work out its field point, LemLib turnToPoint
 //      Vision.driveToObject(CUP, 3000, {.stopShort = 8});  // work out its field point, LemLib moveToPoint
@@ -53,14 +62,21 @@ struct VisionCameraSetup {
 };
 
 // An AprilTag on the field. x, y: field inches of the CENTER of the tag. size: edge of the black square, inches.
+// facing: which way the printed side points, as a heading (0 = toward +y, 90 = toward +x). NAN = unknown.
+// The same id can be in the map more than once (e.g. 4 identical tags around a goal, see addGoalTags):
+// each sighting is matched to the copy whose face points back at the camera and that puts the robot
+// closest to where odom says it is.
 struct FieldTag {
     int id;
     float x, y;
     float size;
+    float facing = NAN;
 };
 
 // What kind of detection a field object comes from.
-//   AIObject: the sensor's AI model (id = the model's class id, see https://api.vex.com/v5/home/cpp/AiVision/AiObjdesc.html)
+//   AIObject: the sensor's built-in AI model, which recognizes the game pieces by itself (no color setup).
+//             Match by className (the name the sensor reports, e.g. "Pin") or by id (the model's class id).
+//             Vision.printDetections() prints both for everything in view.
 //   Color:    a color signature (id 1-7, set in the AI Vision Utility or with Vision.setColor)
 //   Code:     a color code (id from set_code)
 enum class VisionKind : std::uint8_t { AIObject, Color, Code };
@@ -70,6 +86,8 @@ struct VisionTarget {
     const char* name = "";
     VisionKind kind = VisionKind::AIObject;
     std::uint8_t id = 0;
+    const char* className = nullptr; // AIObject only: match the model's class name instead of id (ignores case).
+                                     // nullptr = match by id
     float width = 0;          // real width in inches, as the camera sees it (diameter for round things). MEASURE IT
     float minAspect = 0;      // box height / width must be in [minAspect, maxAspect]. Tells a 3-pin stack (tall)
     float maxAspect = 100;    //   from a single pin (short), or a standing cup from a tipped one
@@ -92,11 +110,17 @@ struct TagSighting {
     int id = -1;
     float cx = 0, cy = 0;     // picture pixels: tag center
     float heightPx = 0;       // average length of the tag's vertical edges
+    float skew = 0;           // (right edge - left edge) / heightPx. + = tag turned clockwise from facing the camera square
     bool clipped = false;
     float distance = 0;       // inches, camera to tag, along the floor
     float cameraBearing = 0;  // degrees from the camera's center line, + = right
     bool known = false;       // in the tag map
     float robotX = 0, robotY = 0; // where this one tag says the robot is (only if known)
+    // tags with the same id in more than one place (e.g. the 4 sides of a goal):
+    int candidates = 0;       // map copies whose face could be seen from this angle
+    bool ambiguous = false;   // 2+ of them put the robot near odom: can't tell which one, not used for pose
+    float tagX = 0, tagY = 0; // the copy it was matched to
+    float odomError = 0;      // inches between robotX/Y and odom (when the picture was taken)
 };
 
 struct VisionPoseEstimate {
@@ -146,6 +170,12 @@ struct VisionSettings {
     pros::AivisionTagFamily tagFamily = pros::AivisionTagFamily::tag_21H7;
     float maxTagDistance = 100;   // inches. ignore tags further than this (too few pixels to trust)
     float minTagHeightPx = 10;
+    float maxTagViewAngle = 70;   // degrees. a tag can't be read from further off its face than this. Used to
+                                  // tell apart identical tags on different sides of a goal (see addGoalTags)
+    float minTagSkew = 0.04f;     // one edge of a tag this much taller than the other (fraction of its height)
+                                  // = clearly turned that way: rules out the goal sides turned the other way
+    float tagMatchMargin = 2.0f;  // inches. identical tags: the best match has to beat the next one by this
+                                  // much (in distance from odom), or the sighting is skipped as ambiguous
     // pose corrections (correctOdom and the background task)
     int minTags = 1;              // tags needed for a correction
     float maxSpread = 4;          // inches. tags that disagree more than this are rejected
@@ -173,6 +203,7 @@ class aiVision {
         sensor.enable_detection_types(pros::AivisionModeType::tags, pros::AivisionModeType::colors,
                                       pros::AivisionModeType::objects);
         sensor.set_tag_family(settings.tagFamily);
+        loadClassNames();
         if (historyTask == nullptr) {
             historyTask = new pros::Task([this] {
                 while (true) {
@@ -186,7 +217,18 @@ class aiVision {
     bool connected() { return sensor.is_installed(); }
 
     // ------------------------------------------------------------------ tag map
-    void addTag(int id, float x, float y, float size) { tags.push_back({id, x, y, size}); }
+    void addTag(int id, float x, float y, float size, float facing = NAN) { tags.push_back({id, x, y, size, facing}); }
+
+    // A goal with the same tag on each of its 4 sides. (cx, cy): goal center. goalWidth: side to side across
+    // the faces the tags are on, inches. rotation: heading the first face points (0 = toward +y); the others
+    // are +90, +180, +270. Adds 4 tags with the same id, each facing out from its side.
+    void addGoalTags(int id, float cx, float cy, float goalWidth, float tagSize, float rotation = 0) {
+        for (int k = 0; k < 4; k++) {
+            float f = rotation + 90.0f * k;
+            addTag(id, cx + goalWidth / 2.0f * std::sin(f * DEG), cy + goalWidth / 2.0f * std::cos(f * DEG),
+                   tagSize, f);
+        }
+    }
     void clearTags() { tags.clear(); }
     const FieldTag* findTagInMap(int id) const {
         for (const FieldTag& t : tags)
@@ -199,6 +241,37 @@ class aiVision {
                   float saturationRange = 0.2f) {
         pros::AIVision::Color c{id, r, g, b, hueRange, saturationRange};
         sensor.set_color(c);
+    }
+
+    // The AI model's name for class `id` ("" if unknown). Read from the sensor once and kept.
+    std::string className(int id) {
+        if (classNames.empty()) loadClassNames();
+        return id >= 0 && id < (int)classNames.size() ? classNames[id] : std::string();
+    }
+
+    // Prints everything the sensor sees right now to the PROS terminal (pros terminal / VS Code):
+    // type, id, AI class name, confidence and box. Use it to find the ids / names for your VisionTargets,
+    // and the box height / width (h/w) for the pin vs. pin stack limits. Returns how many it saw.
+    int printDetections() {
+        auto objs = readObjects();
+        printf("--- AI Vision: %d detections ---\n", (int)objs.size());
+        for (const pros::AIVision::Object& o : objs) {
+            if (pros::AIVision::is_type(o, pros::AivisionDetectType::object)) {
+                const auto& e = o.object.element;
+                printf("AI object  id %3d  \"%s\"  score %3d  box x %3d y %3d w %3d h %3d  h/w %.2f\n", o.id,
+                       className(o.id).c_str(), e.score, e.xoffset, e.yoffset, e.width, e.height,
+                       e.width ? (float)e.height / e.width : 0.0f);
+            } else if (pros::AIVision::is_type(o, pros::AivisionDetectType::tag)) {
+                TagSighting t = tagGeometry(o);
+                printf("tag        id %3d  center %.0f,%.0f  height %.1f px\n", o.id, t.cx, t.cy, t.heightPx);
+            } else {
+                const auto& c = o.object.color;
+                bool code = pros::AIVision::is_type(o, pros::AivisionDetectType::code);
+                printf("%s id %3d  box x %3d y %3d w %3d h %3d  h/w %.2f\n", code ? "color code" : "color     ",
+                       o.id, c.xoffset, c.yoffset, c.width, c.height, c.width ? (float)c.height / c.width : 0.0f);
+            }
+        }
+        return (int)objs.size();
     }
 
     float focal() const {
@@ -221,25 +294,54 @@ class aiVision {
     std::vector<TagSighting> seeTags() {
         std::vector<TagSighting> out;
         lemlib::Pose pose = poseAt(pros::millis() - settings.latencyMs);
+        float th = pose.theta * DEG;
+        // camera -> tracking center, in the field
+        float offX = camera.forward * std::sin(th) + camera.right * std::cos(th);
+        float offY = camera.forward * std::cos(th) - camera.right * std::sin(th);
         for (const pros::AIVision::Object& o : readObjects()) {
             if (!pros::AIVision::is_type(o, pros::AivisionDetectType::tag)) continue;
             TagSighting s = tagGeometry(o);
-            const FieldTag* t = findTagInMap(s.id);
-            s.known = t != nullptr;
-            if (t == nullptr || s.heightPx < settings.minTagHeightPx) {
-                out.push_back(s);
-                continue;
+            // heading of the ray from the camera to the tag. Doesn't depend on where the robot is
+            float rayDeg = pose.theta + camera.yaw + s.cameraBearing;
+            float ray = rayDeg * DEG;
+            float best = INFINITY, second = INFINITY;
+            for (const FieldTag& t : tags) {
+                if (t.id != s.id) continue;
+                s.known = true;
+                if (s.heightPx < settings.minTagHeightPx) continue;
+                // a tag can only be read from in front: its face has to point back along the ray
+                if (!std::isnan(t.facing)) {
+                    float turned = std::remainder(t.facing - (rayDeg + 180.0f), 360.0f); // + = clockwise
+                    if (std::fabs(turned) > settings.maxTagViewAngle) continue;
+                    // clearly turned one way in the picture, but this copy would be turned the other way.
+                    // Edge heights go with depth along the camera's center line, so this is measured against
+                    // the camera's heading, not the ray to the tag
+                    float turnedAxis = std::remainder(t.facing - (pose.theta + camera.yaw + 180.0f), 360.0f);
+                    if (std::fabs(s.skew) >= settings.minTagSkew && std::fabs(turnedAxis) > 10.0f &&
+                        (turnedAxis > 0) != (s.skew > 0))
+                        continue;
+                }
+                float dist = focal() * t.size / s.heightPx / std::cos(s.cameraBearing * DEG);
+                float rx = t.x - dist * std::sin(ray) - offX;
+                float ry = t.y - dist * std::cos(ray) - offY;
+                float err = std::hypot(rx - pose.x, ry - pose.y);
+                s.candidates++;
+                if (err < best) {
+                    second = best;
+                    best = err;
+                    s.distance = dist;
+                    s.robotX = rx;
+                    s.robotY = ry;
+                    s.tagX = t.x;
+                    s.tagY = t.y;
+                } else if (err < second) {
+                    second = err;
+                }
             }
-            float depth = focal() * t->size / s.heightPx;   // along the camera's center line
-            s.distance = depth / std::cos(s.cameraBearing * DEG);
-            // ray from the camera to the tag, in the field
-            float ray = (pose.theta + camera.yaw + s.cameraBearing) * DEG;
-            float camX = t->x - s.distance * std::sin(ray);
-            float camY = t->y - s.distance * std::cos(ray);
-            // camera -> tracking center
-            float th = pose.theta * DEG;
-            s.robotX = camX - (camera.forward * std::sin(th) + camera.right * std::cos(th));
-            s.robotY = camY - (camera.forward * std::cos(th) - camera.right * std::sin(th));
+            if (s.candidates > 0) {
+                s.odomError = best;
+                s.ambiguous = second - best < settings.tagMatchMargin;
+            }
             out.push_back(s);
         }
         return out;
@@ -253,7 +355,7 @@ class aiVision {
         float wSum = 0;
         std::vector<const TagSighting*> used;
         for (const TagSighting& s : seen) {
-            if (!s.known || s.clipped || s.heightPx < settings.minTagHeightPx) continue;
+            if (!s.known || s.candidates == 0 || s.ambiguous || s.clipped) continue;
             if (s.distance <= 0 || s.distance > settings.maxTagDistance) continue;
             float w = 1.0f / (s.distance * s.distance); // pixel error grows with distance squared
             e.x += w * s.robotX;
@@ -312,17 +414,20 @@ class aiVision {
 
     // ------------------------------------------------------------------ 2. lock onto a tag
     // The tag with this id, if the camera sees it right now (any tag, even one not in the map).
+    // If it sees more than one (identical tags on a goal), the closest one.
     std::optional<TagSighting> findTag(int id) {
+        std::optional<TagSighting> best;
         for (const pros::AIVision::Object& o : readObjects()) {
             if (!pros::AIVision::is_type(o, pros::AivisionDetectType::tag) || o.id != id) continue;
             TagSighting s = tagGeometry(o);
+            if (best && s.heightPx <= best->heightPx) continue; // same id seen twice: keep the closest (biggest)
             if (const FieldTag* t = findTagInMap(id); t != nullptr && s.heightPx > 0) {
-                s.known = true;
+                s.known = true; // copies of an id are identical, so any copy's size works
                 s.distance = focal() * t->size / s.heightPx / std::cos(s.cameraBearing * DEG);
             }
-            return s;
+            best = s;
         }
-        return std::nullopt;
+        return best;
     }
 
     // Turns the robot until its front points at tag `id`. Blocking. true = locked on, false = timed out / lost it.
@@ -450,6 +555,7 @@ class aiVision {
 
     lemlib::Chassis& chassis;
     std::vector<FieldTag> tags;
+    std::vector<std::string> classNames;
     pros::Task* historyTask = nullptr;
     pros::Task* autoTask = nullptr;
     std::atomic<bool> autoEnabled{false};
@@ -469,6 +575,28 @@ class aiVision {
     float aimPrevError = 0;
 
     // ---------------- sensor reads
+    void loadClassNames() {
+        classNames.clear();
+        char buf[AIVISION_MAX_CLASSNAME_COUNT + 1] = {};
+        int n = sensor.get_class_name(-1, buf); // -1 = how many classes the model has
+        if (n == PROS_ERR || n <= 0) return;    // not plugged in yet: try again next time
+        n = std::min(n, AIVISION_MAX_CLASSNAME_COUNT);
+        for (int i = 0; i < n; i++) {
+            buf[0] = 0;
+            if (sensor.get_class_name(i, buf) == PROS_ERR) buf[0] = 0;
+            buf[AIVISION_MAX_CLASSNAME_COUNT] = 0;
+            classNames.emplace_back(buf);
+        }
+    }
+
+    static bool sameName(const std::string& a, const char* b) {
+        std::size_t n = std::strlen(b);
+        if (a.size() != n || n == 0) return false;
+        for (std::size_t i = 0; i < n; i++)
+            if (std::tolower((unsigned char)a[i]) != std::tolower((unsigned char)b[i])) return false;
+        return true;
+    }
+
     std::vector<pros::AIVision::Object> readObjects() {
         int n = sensor.get_object_count();
         if (n == PROS_ERR || n <= 0) return {};
@@ -496,15 +624,26 @@ class aiVision {
                 s.clipped = true;
         }
         s.heightPx = vCount > 0 ? vSum / vCount : allSum / 4.0f;
+        // which vertical edge is taller tells which way the tag is turned (the nearer edge looks bigger)
+        float leftX = INFINITY, rightX = -INFINITY, leftH = 0, rightH = 0;
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) % 4;
+            float dx = px[j] - px[i], dy = py[j] - py[i];
+            if (std::fabs(dy) <= std::fabs(dx)) continue;
+            float mx = (px[i] + px[j]) / 2.0f, len = std::hypot(dx, dy);
+            if (mx < leftX) { leftX = mx; leftH = len; }
+            if (mx > rightX) { rightX = mx; rightH = len; }
+        }
+        if (vCount == 2 && s.heightPx > 0) s.skew = (rightH - leftH) / s.heightPx;
         s.cameraBearing = std::atan2(s.cx - settings.imageWidth / 2.0f, focal()) / DEG;
         return s;
     }
 
     bool matches(const pros::AIVision::Object& o, const VisionTarget& t, float& left, float& top, float& w, float& h) {
-        if (o.id != t.id) return false;
         switch (t.kind) {
         case VisionKind::AIObject: {
             if (!pros::AIVision::is_type(o, pros::AivisionDetectType::object)) return false;
+            if (t.className != nullptr ? !sameName(className(o.id), t.className) : o.id != t.id) return false;
             const auto& e = o.object.element;
             if (e.score < t.minScore) return false;
             left = e.xoffset; top = e.yoffset; w = e.width; h = e.height;
@@ -512,6 +651,7 @@ class aiVision {
         }
         case VisionKind::Color:
         case VisionKind::Code: {
+            if (o.id != t.id) return false;
             auto type = t.kind == VisionKind::Color ? pros::AivisionDetectType::color : pros::AivisionDetectType::code;
             if (!pros::AIVision::is_type(o, type)) return false;
             const auto& c = o.object.color;

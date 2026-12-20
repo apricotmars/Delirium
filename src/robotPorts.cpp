@@ -141,30 +141,36 @@ void addFieldObstacles() {
 // Mount it LEVEL: a camera tilted up or down reads distances short.
 aiVision Vision(chassis, {.port = 12, .forward = 6.0, .right = 0, .yaw = 0});
 
-// Field objects. kind/id: what the sensor reports them as:
-//   VisionKind::AIObject + the AI model's class id, or VisionKind::Color + a color signature id (1-7)
-//   set up in the AI Vision Utility (or Vision.setColor(id, r, g, b) in initialize()).
+// Field objects. These use the sensor's built-in AI model, which recognizes the game pieces by itself.
+// className: the name the model reports for the piece (case doesn't matter). CHECK THESE: put a cup and a pin
+//   in front of the sensor and call Vision.printDetections(); it prints every class name / id it sees.
+//   If the model reports a separate class for stacks, give PIN_STACK that name and widen its aspect limits.
+//   (Color signatures still work: .kind = VisionKind::Color, .id = signature 1-7, no className.)
 // width: real width in inches as the camera sees it. MEASURE THESE, distance is only as good as this number.
 // minAspect / maxAspect: box height / width. A single pin is about as tall as wide, a 3-pin stack ~3x.
-//   Check what the sensor actually reports (print h / w) and set these between the two.
-VisionTarget CUP       {.name = "cup",       .kind = VisionKind::Color, .id = 1, .width = 4.0,                   // MEASURE
-                        .minAspect = 0.5, .maxAspect = 2.5};
-VisionTarget PIN       {.name = "pin",       .kind = VisionKind::Color, .id = 2, .width = 2.5,
-                        .minAspect = 0.3, .maxAspect = 1.8};
-VisionTarget PIN_STACK {.name = "pinStack",  .kind = VisionKind::Color, .id = 2, .width = 2.5,
-                        .minAspect = 1.8, .maxAspect = 6.0};
+//   printDetections() prints h/w too: set these between what a pin and a stack read.
+// minScore: ignore AI detections less confident than this (score as printDetections() shows it). 0 = keep all.
+VisionTarget CUP       {.name = "cup",      .kind = VisionKind::AIObject, .className = "Cup",
+                        .width = 4.0, .minAspect = 0.5, .maxAspect = 2.5};          // MEASURE width
+VisionTarget PIN       {.name = "pin",      .kind = VisionKind::AIObject, .className = "Pin",
+                        .width = 2.5, .minAspect = 0.3, .maxAspect = 1.8};
+VisionTarget PIN_STACK {.name = "pinStack", .kind = VisionKind::AIObject, .className = "Pin",
+                        .width = 2.5, .minAspect = 1.8, .maxAspect = 6.0};
 
-// TAG MAP: field inches of each tag's CENTER ((0,0) = field center, +y = top of the field image, walls at +/-70.2),
-// and the edge length of its black square in inches.
-// addTag(id, x, y, size)
-// Nothing here yet: put in the real tags (where they are on your field, which ids, what size). Until then
-// estimatePose()/correctOdom() find nothing, but lockOnTag() still works (it just centers the tag).
+// TAG MAP: field inches ((0,0) = field center, +y = top of the field image, walls at +/-70.2).
+// Each goal has the same tag on all 4 sides:
+//   addGoalTags(id, centerX, centerY, goalWidth, tagSize, rotation)
+//     goalWidth: inches across the goal between two opposite tagged faces. tagSize: edge of the black square.
+//     rotation: heading the first face points (0 = faces +y). 0 for a goal square to the field walls.
+// Single tags: addTag(id, x, y, size, facing)   facing = heading the printed side points (0 = toward +y).
+// Goal positions are the ones in addFieldObstacles(). CHANGE THESE: the tag id on each goal, the goal width
+// and the tag size. (If two goals share an id that's fine, odom picks the right one.)
 void addFieldTags() {
     auto& v = Vision;
-    (void)v;
-    // examples, a tag in the middle of each wall at 8" up:
-    // v.addTag(1,     0,  70.2, 6.0);  // top wall
-    // v.addTag(2,  70.2,     0, 6.0);  // right wall
-    // v.addTag(3,     0, -70.2, 6.0);  // bottom wall
-    // v.addTag(4, -70.2,     0, 6.0);  // left wall
+    const float goalWidth = 5.5; // MEASURE: across the goal, face to face where the tags are
+    const float tagSize = 4.0;   // MEASURE: edge of the tag's black square
+    v.addGoalTags(1,  24,  48, goalWidth, tagSize);  // blueGoal1  CHANGE id
+    v.addGoalTags(2,  48,  24, goalWidth, tagSize);  // blueGoal2  CHANGE id
+    v.addGoalTags(3, -48, -24, goalWidth, tagSize);  // redGoal1   CHANGE id
+    v.addGoalTags(4, -24, -48, goalWidth, tagSize);  // redGoal2   CHANGE id
 }

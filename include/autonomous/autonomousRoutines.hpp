@@ -7,7 +7,8 @@
 #include "subsystems/cascade.hpp"
 #include "subsystems/distanceCorrection.hpp"
 #include "driveForward.hpp"
-
+#include "subsystems/aiVision.hpp"
+#include "robotPorts.hpp"
 // the distance sensor object, made in main.cpp
 extern distanceCorrection DistCorrection;
 // =====================================================================
@@ -94,7 +95,7 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
     chassis.moveToPoint(-47.41, -62.336,2000,{.forwards=false,.maxSpeed=90},false);
     driveBackward(chassis, 2, 20); //resets its position
 
-
+    
 
 
 // cascadeSub->goToStage(1, autonCascadeRising,2000,70);
