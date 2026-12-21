@@ -95,7 +95,7 @@ inline void closeAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *claw
     chassis.moveToPoint(-47.41, -62.336,2000,{.forwards=false,.maxSpeed=90},false);
     driveBackward(chassis, 2, 20); //resets its position
 
-    
+
 
 
 // cascadeSub->goToStage(1, autonCascadeRising,2000,70);
@@ -408,6 +408,53 @@ inline const AutonRoute TEST_ROUTE = {
 // ---------------------------------------------------------------------
 // Skills auton
 // ---------------------------------------------------------------------
+inline const AutonRoute CLOSE_ROUTE = {
+    .start = {-62.912, 0.166, 90},
+    .steps = {
+        route::setPose(-62.912, 0.166, 90),
+        route::delay(200, "Remove rubber bands"),        // raiseCascade(-100) ... raiseCascade(0)
+        route::action("Cascade to stage 1"),
+        // toggling (driveBackward / driveForward, worked out from the pose before each one)
+        route::moveToPoint(-68.912, 0.166, 2050, {.forwards = false}, false),  // driveBackward(chassis, 6, 600)
+        route::moveToPoint(-65.912, 0.166, 2050, {}, false),                    // driveForward(chassis, 3, 300)
+        route::moveToPoint(-71.912, 0.166, 2101, {.forwards = false}, false),  // driveBackward(chassis, 6, 300)
+        route::moveToPoint(-65.912, 0.166, 2101, {}, false),                    // driveForward(chassis, 6, 300)
+        route::turnToHeading(0, 700),
+        // DistCorrection.resetToWall(SensorSide::Left, OdomAxis::X, -70.0)
+        route::action("Cascade to stage 1"),
+        route::moveToPoint(-47.273, -13.774, 1300, {.forwards = false, .maxSpeed = 60}, false),
+        route::action("Cascade to stage 3"),
+        route::delay(500),
+        route::action("Claw extend"),
+        route::delay(500),
+        route::moveToPoint(-47.783, -4.594, 2000, {.maxSpeed = 40}, false),
+        // DistCorrection.resetToWall(SensorSide::Left, OdomAxis::X, -70.0)
+        route::action("Cascade to stage 0"),
+        route::delay(100),
+        // clawSub->setAutoClose(true)
+        route::turnToPoint(-30.613, -17.853, 1300, {.forwards = false}),
+        route::moveToPoint(-30.613, -17.853, 1300, {.forwards = false, .maxSpeed = 60}, false),
+        route::delay(1000),
+        route::turnToPoint(-36.697, -23.092, 1300, {.forwards = false}),
+        route::moveToPoint(-36.697, -23.092, 1300, {.forwards = false, .maxSpeed = 60}, false),
+        // DistCorrection.resetToWall(SensorSide::Right, OdomAxis::Y, -70.0)
+        route::action("Cascade to stage 3"),
+        route::action("Claw extend"),
+        route::delay(500),
+        route::moveToPoint(-24.767, -23.092, 2000, {.maxSpeed = 90}, false),
+        route::turnToHeading(220, 1000),
+        route::action("Claw extend"),
+        route::moveToPoint(-47.193, -46.562, 2000, {.forwards = false, .maxSpeed = 90}, false),
+        route::turnToHeading(0, 1000),
+        // DistCorrection.resetToWall(SensorSide::Right, OdomAxis::X, -70.0)
+        route::moveToPoint(-45.193, -30.562, 2000, {.forwards = false, .maxSpeed = 90}, false),
+        route::delay(500),
+        route::action("Cascade to stage 1"),
+        route::delay(500),
+        route::action("Claw extend"),
+        },
+};
+
 inline void toggle(lemlib::Chassis &chassis){
 
 }
@@ -470,7 +517,7 @@ inline void playoffAuton(lemlib::Chassis &chassis, cascade *cascadeSub, claw *cl
 inline void autonsRegister(lemlib::Chassis &chassis, cascade *cascadeSub = nullptr, claw *clawSub = nullptr){
     autonsAdd({
         {"Far Side", [&chassis, cascadeSub, clawSub] { farAuton(chassis, cascadeSub, clawSub); }},
-        {"Close Side", [&chassis, cascadeSub, clawSub] { closeAuton(chassis, cascadeSub, clawSub); }},
+        {"Close Side", [&chassis, cascadeSub, clawSub] { closeAuton(chassis, cascadeSub, clawSub); },CLOSE_ROUTE},
         {"Skills\n\n60 s skills run", [&chassis, cascadeSub, clawSub] { SkillsAuton(chassis, cascadeSub, clawSub); }, SKILLS_ROUTE},
         {"Playoff", [&chassis, cascadeSub, clawSub] { playoffAuton(chassis, cascadeSub, clawSub); }},
     });
