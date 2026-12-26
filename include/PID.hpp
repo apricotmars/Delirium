@@ -2,6 +2,7 @@
 #include "pros/rtos.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 class PID{
     public:
     float kp;
@@ -16,20 +17,25 @@ class PID{
     
     //calculates the PID
     float calculatePID(float target, float current){
-        current_time = pros::millis();
-        dt = (current_time - prev_time) / 1000.0f;
-        prev_time = current_time;        
+        uint32_t current_time = pros::millis();
+        float dt = (current_time - prev_time) / 1000.0f;
         float error = target-current;
-        if(prev_error != -999999){
-            derivative = (error-prev_error) *(dt);
-        } else{
-            derivative=0;
-        }
-        prev_error = error;
 
-        //prevents integral windup
-        if(std::abs(integral) < maxIntegral){
-            integral += error/dt;
+        //first call, or the first one after a pause (a new move): forget the last move
+        if(first_run || dt > maxGap){
+            first_run = false;
+            integral = 0;
+            derivative = 0;
+            prev_time = current_time;
+            prev_error = error;
+        }
+        //only update I and D if time has passed, so we never divide by zero
+        else if(dt > 0){
+            derivative = (error-prev_error) / dt;
+            //prevents integral windup
+            integral = std::clamp(integral + error*dt, -maxIntegral, maxIntegral);
+            prev_time = current_time;
+            prev_error = error;
         }
 
         float output = kp*error + derivative*kd+integral*ki;
@@ -51,12 +57,12 @@ class PID{
     }
 
     private:
-    float dt=0;
-    float prev_time = 0;
-    float current_time=0;
+    uint32_t prev_time = 0;
     float integral=0;
     float derivative=0;
-    float maxIntegral=99;
-    float prev_error=-999999;
+    float maxIntegral=99;  // in error*seconds
+    float prev_error=0;
+    bool first_run=true;
+    static constexpr float maxGap = 0.1f;  // seconds; call calculatePID more often than this
 
 };
